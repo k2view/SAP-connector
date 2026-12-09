@@ -277,6 +277,25 @@ The **SapTableLoad** actor includes performance-enhancing parameters:
 
 # Changelog
 
+### v3.3.0
+- **Data-driven table partitions.** TDM table-level partitions are now cut at primary key values read from the table, so they have (almost) equal row counts and work for any key type, including zero-padded and composite keys. `SAP_PARTITION_SIZE` is now the target number of rows per partition (default 100000), and MIN/MAX no longer need to be set. New actor: `SapPartitionFilter`. Fixed: zero-padded keys put almost all rows in partition 1, and wide keys could be read several times.
+- **New interface setting: Max concurrent SAP calls** (`maxConcurrentSapCalls`; empty = unlimited). It caps the SAP calls running at once from one Fabric node, across all flows using that SAP system. When several interfaces point at the same system, the lowest value applies. `SapTableLoad`'s `maxConcurrentApiCalls` is capped by it.
+- **Fixed date corruption:**
+  - SAP's empty date `00000000` was read as 0002-11-30 and written back as `00021128`. It is now read as null, and null is written as `00000000`.
+  - `00010101` was written back as `00011230`.
+- Fixed: dates could be corrupted when reads and ASYNC loads ran in parallel.
+- Dates and times are read in the same time zone as they are written (Fabric's date setting). UTCLONG values are always UTC. Check values only if your Fabric server doesn't run in UTC.
+- Fixed: interfaces with different SAP users on the same system shared one SAP session, so calls could run as the wrong user.
+- Fixed: two SAP systems with the same table (e.g. ECC and S/4HANA) shared one field layout. Field layouts are now refreshed hourly, so DDIC changes no longer need a restart.
+- Fixed: filter values with a quote (e.g. `O'Brien`) broke extracts. All values in filters are now escaped, including parent-row filters, `${@param}` and TDM filters.
+- Fixed: an empty column list in `SapGetDataByPartition` failed with "Table X Field". Empty column names are now ignored.
+- Fixed: closing a session could close connections still in use by other sessions.
+- Auth and filter errors now fail the extract actor itself, instead of the step that consumes its result.
+- Discovery: a failed chunk of tables now fails the crawl instead of silently leaving those tables out. A running crawl can be stopped.
+- Interface: **SAP Client Id** is now text, and `1` is sent as `001`. **Token** is hidden.
+- Extracts share one pool of background threads, so an extract that is never closed no longer leaks a thread.
+- Actors: all SAP actors share one badge and palette group. `SapTableLoad.fields` is optional.
+
 ### v3.2.2
 - **S/4HANA transport 902730** (fields and modify APIs: packed fields are laid out as digits+2, with room for the sign and decimal point). Upgrade the connector to 3.2.2 before installing the transport. The connector detects the transport automatically and keeps working with earlier transports; no new discovery is needed after upgrading.
 - With transport 902730, full-width packed values (e.g. DEC 21,7) can be written to SAP, and the catalog captures each field's DDIC data element and domain (`ddicDataElement`, `ddicDomain`) on the next discovery.

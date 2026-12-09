@@ -20,7 +20,7 @@ Before proceeding with configuration, ensure the K2View SAP Connector is install
 
 ### 3.1 Globals
 
-The partition size parameter controls how data is split across parallel extraction jobs. Adjust this value based on SAP system performance and the size of the target tables.
+`SAP_PARTITION_SIZE` is the target number of rows per partition (since 3.3.0). Lower it for more, smaller partitions.
 
 | Global Parameter | Default value |
 |---|---|
@@ -28,23 +28,33 @@ The partition size parameter controls how data is split across parallel extracti
 
 ### 3.2 Flows
 
-The following flows handle partition calculation, data fetching, and test environment preparation.
+The following flows handle partition calculation and data fetching.
 
 #### SapGetPartitionsNumber
 
-Calculates the total number of partitions required for a given table based on the MIN value, MAX value, and the global `SAP_PARTITION_SIZE` parameter.
+Calculates the number of partitions for a table: its row count divided by `SAP_PARTITION_SIZE`, rounded up.
 
-- Input parameters: `columnName`, `MIN`, `MAX`
+- Input parameters: none besides the ones TDM passes (`columnName`, `MIN` and `MAX` are ignored since 3.3.0 and can be removed)
 - Output: Integer representing total partition count
 - Used as the `partition_count_source` in `TableLevelDefinitions`
 
 #### SapGetDataByPartition
 
-Fetches data from the SAP source table for a specific partition range. This flow is called once per partition during the extraction process.
+Fetches the rows of one partition. This flow is called once per partition during the extraction process.
 
-- Input parameters: `columnName`, `MIN`, `MAX`, `selectColumns`
+Partitions are cut at primary key values read from the table itself (SAP returns rows in primary key order), so they have (almost) equal row counts, work for any key type (zero-padded, character, composite), and together read every row exactly once. No MIN/MAX setup is needed.
+
+- Input parameters: `selectColumns` (optional)
 - Output: Rows from the target SAP table for the given partition
 - Used as the `partition_records_flow` in `TableLevelDefinitions`
+
+The same logic is available as the `SapPartitionFilter` actor (inputs: `interface`, `table`, `partitionsNumber`, `currentPartition`; output: the SAP filter for that partition) for custom flows.
+
+**Notes**
+
+- Run on a table that doesn't change during the run: rows inserted or deleted meanwhile can shift a partition boundary.
+- Tables without a client field (e.g. DD03L, TADIR) can't be counted by the count API yet, so they can't be partitioned.
+- To protect the SAP system, set **Max concurrent SAP calls** on the SAP interface. It limits the SAP calls running at once from one Fabric node, across all partitions and flows.
 
 ## 4. MTable Configuration
 
@@ -52,7 +62,7 @@ Two MTables must be configured to enable the partitioned extraction pipeline: `T
 
 ### 4.1 TableLevelDefinitions
 
-Add one entry per SAP table that will be included in the extraction. Each entry requires the following core fields, plus a set of flow parameter rows.
+Add one entry per SAP table that will be included in the extraction. Each entry requires the following core fields.
 
 **Core Fields**
 
@@ -69,14 +79,10 @@ Set the following fields for each table entry:
 
 ### 4.2 TableLevelPartitionFlow
 
-In addition to the core fields, add the following parameter rows. Each row maps a flow to a specific parameter name and value. The `columnName` and `MIN`/`MAX` values must be consistent across both flows for the same table.
+Only one parameter row is needed per table:
 
 | flow_name | param_name | value |
 |---|---|---|
-| `SapGetPartitionsNumber` | `columnName` | Column name on which partition ranges are decided |
-| `SapGetDataByPartition` | `columnName` | Column name on which partition ranges are decided |
-| `SapGetPartitionsNumber` | `MIN` | Minimum value of the partition column |
-| `SapGetDataByPartition` | `MIN` | Minimum value of the partition column |
-| `SapGetPartitionsNumber` | `MAX` | Maximum value of the partition column |
-| `SapGetDataByPartition` | `MAX` | Maximum value of the partition column |
-| `SapGetDataByPartition` | `selectColumns` | Pipe-separated list of columns required for masking, e.g. `CLIENT\|PARTNER\|NAME_FIRST\|NAME_LAST` |
+| `SapGetDataByPartition` | `selectColumns` | Pipe-separated list of columns required for masking, e.g. `CLIENT\|PARTNER\|NAME_FIRST\|NAME_LAST`. Leave it out to read all columns. |
+
+**Upgrading from 3.2.x:** the `columnName`, `MIN` and `MAX` rows are no longer used and can be deleted. Partitions now follow row counts, so the number of partitions of a table can change: check `SAP_PARTITION_SIZE`.
