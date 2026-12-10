@@ -255,8 +255,8 @@ The optional interface parameter **Max concurrent SAP calls** (`maxConcurrentSap
 
 How it relates to other settings:
 
--   **Batch/TDM workers** decide how many instances run in parallel. `maxConcurrentSapCalls` decides how many of them can be inside a SAP call at the same moment. The two do not conflict: the interface limit applies on top of the workers.
--   **SapTableLoad `maxConcurrentApiCalls`** (ASYNC mode) is the number of threads of *one* load of *one* table, in *one* running flow. It multiplies with the workers: 8 workers each loading a table with `maxConcurrentApiCalls` = 10 can run up to 80 SAP calls at once. When empty, it takes the interface limit, or 20 when the interface has none; it is always capped by the interface limit.
+-   **Workers** (the task's maximum number of workers) decide how many units of work run in parallel. In a TDM table-level task, a unit of work is one table, or one table partition when partitioning is used: a worker reads that partition (`SapGetDataByPartition`), masks it, and writes it back (`SapInPlaceTableLevel` → `SapTableLoad`). In an entity-based task or a Fabric batch, it is one instance. `maxConcurrentSapCalls` decides how many of the running workers can be inside a SAP call at the same moment. The two do not conflict: the interface limit applies on top of the workers.
+-   **SapTableLoad `maxConcurrentApiCalls`** (ASYNC mode) is the number of parallel write calls *within one* worker's load, for one table. It multiplies with the workers: 8 workers, each writing back a partition with `maxConcurrentApiCalls` = 10, can run up to 80 SAP update calls at once, plus their reads. When empty, it takes the interface limit, or 20 when the interface has none; it is always capped by the interface limit.
 
 Things to know:
 
@@ -268,7 +268,7 @@ Recommendations:
 
 1.  Leave **Max concurrent SAP calls** empty, and size the load by the number of workers, as with database interfaces, unless SAP needs protection: the SAP Basis team gives a ceiling, SM50 shows the dialog work processes filling up during runs, or SAP users see slow screens while jobs run.
 2.  When setting it, use at most about half of the system's dialog work processes (profile parameter `rdisp/wp_no_dia`, see SM50), divided by the number of Fabric nodes. SAP's own default ceiling for parallel RFC work is 75% of them (`rdisp/rfc_max_own_used_wp`).
-3.  Keep the number of workers about equal to the limit, or a little above it when the flows also do non-SAP work. More workers only wait for a slot, which shows as slower SAP actors rather than higher throughput.
+3.  Use the workers as the main lever: they decide how many partitions progress in parallel. Keep them about equal to the limit, or a little above it, since a worker also spends time masking between SAP calls. More workers only wait for a slot, which shows as slower SAP actors rather than higher throughput.
 4.  Leave **SapTableLoad `maxConcurrentApiCalls`** empty in most flows. Set it only to give one large ASYNC load fewer threads, so other flows still get slots.
 
 ### Prefetching in Extract Actors
