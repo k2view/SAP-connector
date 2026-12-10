@@ -171,7 +171,7 @@ You may specify to which tables you want to provide access via the APIs; this ca
 
 -   **Extract Page Size**: Specifies the number of records to fetch in each Extract API call.
 -   **Load Batch Size**: Defines the number of records to upload in each Load API call.
--   **Max concurrent SAP calls (all flows, per node)**: Caps the SAP calls running at once from one Fabric node to this SAP system. Default 8 for new interfaces; empty = unlimited. See [Limiting the Load on SAP](#limiting-the-load-on-sap-max-concurrent-sap-calls).
+-   **Max concurrent SAP calls (all flows, per node)**: Caps the SAP calls running at once from one Fabric node to this SAP system. Default 8 (since v3.4.0); empty or 0 = unlimited. See [Limiting the Load on SAP](#limiting-the-load-on-sap-max-concurrent-sap-calls).
 
 ### Validate the Interface
 
@@ -251,7 +251,7 @@ These parameters have default values, but they can be adjusted. It is recommende
 
 Every SAP call made by the connector occupies one SAP **dialog work process**, the same pool that interactive SAP users rely on. A database interface is naturally capped by its JDBC connection pool; the SAP interface calls SAP over HTTP and has no such pool. Without a limit, the number of parallel calls grows with the number of workers and with each Load actor's threads.
 
-The interface parameter **Max concurrent SAP calls** (`maxConcurrentSapCalls`) caps the SAP calls running at once: reads, loads, deletes and counts of all flows together. Calls above the limit wait for a free slot; they do not fail. New interfaces get **8** by default (since v3.3.1); empty or 0 means unlimited, which is what interfaces created before v3.3.1 keep.
+The interface parameter **Max concurrent SAP calls** (`maxConcurrentSapCalls`) caps the SAP calls running at once: reads, loads, deletes and counts of all flows together. Calls above the limit wait for a free slot; they do not fail. It defaults to **8** (since v3.4.0), also for interfaces saved before the setting existed, which show 8 in Studio; set it to empty or 0 for no limit.
 
 How it relates to other settings:
 
