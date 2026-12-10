@@ -171,6 +171,7 @@ You may specify to which tables you want to provide access via the APIs; this ca
 
 -   **Extract Page Size**: Specifies the number of records to fetch in each Extract API call.
 -   **Load Batch Size**: Defines the number of records to upload in each Load API call.
+-   **Max concurrent SAP calls (all flows, per node)**: Optional. Caps the SAP calls running at once from one Fabric node to this SAP system. Empty = unlimited. See [Limiting the Load on SAP](#limiting-the-load-on-sap-max-concurrent-sap-calls).
 
 ### Validate the Interface
 
@@ -245,6 +246,30 @@ The **Extract/Load** section of the interface includes two key parameters that i
     1.  Defines the number of records to load in each API load call. Note that this value may be overridden by the SapTableLoad actor.
 
 These parameters have default values, but they can be adjusted. It is recommended to adjust the values per the table’s number of records and fields, as it would lead to a better performance. For example, when loading data in an ASYNC mode, the **Extract Page Size** parameter’s value should be higher than the **Load Batch Size** parameter’s value.
+
+### Limiting the Load on SAP: Max Concurrent SAP Calls
+
+Every SAP call made by the connector occupies one SAP **dialog work process**, the same pool that interactive SAP users rely on. A database interface is naturally capped by its JDBC connection pool; the SAP interface calls SAP over HTTP and has no such pool. Without a limit, the number of parallel calls grows with the number of Fabric batch/TDM workers and with each Load actor's threads.
+
+The optional interface parameter **Max concurrent SAP calls** (`maxConcurrentSapCalls`) caps the SAP calls running at once: reads, loads, deletes and counts of all flows together. Calls above the limit wait for a free slot; they do not fail. Empty or 0 means unlimited (the default).
+
+How it relates to other settings:
+
+-   **Batch/TDM workers** decide how many instances run in parallel. `maxConcurrentSapCalls` decides how many of them can be inside a SAP call at the same moment. The two do not conflict: the interface limit applies on top of the workers.
+-   **SapTableLoad `maxConcurrentApiCalls`** (ASYNC mode) is the number of threads of *one* load of *one* table, in *one* running flow. It multiplies with the workers: 8 workers each loading a table with `maxConcurrentApiCalls` = 10 can run up to 80 SAP calls at once. When empty, it takes the interface limit, or 20 when the interface has none; it is always capped by the interface limit.
+
+Things to know:
+
+-   **The limit is per Fabric node.** With 3 Fabric nodes and a limit of 10, SAP can receive up to 30 calls at once. Divide the SAP budget by the number of nodes.
+-   **Interfaces to the same SAP system share one limit.** Interfaces pointing at the same host and client share the limit, and when they set different values, the lowest one applies to all of them.
+-   **Raising the limit takes effect after a Fabric restart.** Lowering it applies to the next flows that open the interface, without a restart.
+
+Recommendations:
+
+1.  Leave **Max concurrent SAP calls** empty, and size the load by the number of workers, as with database interfaces, unless SAP needs protection: the SAP Basis team gives a ceiling, SM50 shows the dialog work processes filling up during runs, or SAP users see slow screens while jobs run.
+2.  When setting it, use at most about half of the system's dialog work processes (profile parameter `rdisp/wp_no_dia`, see SM50), divided by the number of Fabric nodes. SAP's own default ceiling for parallel RFC work is 75% of them (`rdisp/rfc_max_own_used_wp`).
+3.  Keep the number of workers about equal to the limit, or a little above it when the flows also do non-SAP work. More workers only wait for a slot, which shows as slower SAP actors rather than higher throughput.
+4.  Leave **SapTableLoad `maxConcurrentApiCalls`** empty in most flows. Set it only to give one large ASYNC load fewer threads, so other flows still get slots.
 
 ### Prefetching in Extract Actors
 
