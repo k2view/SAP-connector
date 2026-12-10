@@ -277,6 +277,13 @@ The **SapTableLoad** actor includes performance-enhancing parameters:
 
 # Changelog
 
+### v3.4.0
+
+- **ASYNC loads share the Max concurrent SAP calls limit.** A load now takes its SAP call slot before it sends a batch, so many loads at once (e.g. TDM table-level partitions on several workers) wait instead of holding batches in memory on threads that wait for a slot. `SapTableLoad`'s `maxConcurrentApiCalls` can be left empty.
+- **Max concurrent SAP calls defaults to 8**, also for interfaces saved before the setting existed (they showed 8 in Studio but ran unlimited). Set it to empty or 0 for no limit; raise it for a larger SAP system (about half of its dialog work processes, divided by the number of Fabric nodes).
+- Fixed: an ASYNC load could fail with `RejectedExecutionException` when its next batch arrived while the previous thread was still finishing (nearly always with one thread, sometimes with more).
+- Fixed: the `TableLoadTest` sample flow set no operation and failed.
+
 ### v3.3.0
 - **Data-driven table partitions.** TDM table-level partitions are now cut at primary key values read from the table, so they have (almost) equal row counts and work for any key type, including zero-padded and composite keys. `SAP_PARTITION_SIZE` is now the target number of rows per partition (default 100000), and MIN/MAX no longer need to be set. New actor: `SapPartitionFilter`. Fixed: zero-padded keys put almost all rows in partition 1, and wide keys could be read several times.
 - **New interface setting: Max concurrent SAP calls** (`maxConcurrentSapCalls`; empty = unlimited). It caps the SAP calls running at once from one Fabric node, across all flows using that SAP system. When several interfaces point at the same system, the lowest value applies. `SapTableLoad`'s `maxConcurrentApiCalls` is capped by it.
