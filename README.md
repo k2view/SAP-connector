@@ -58,8 +58,8 @@ The library includes the below built-in Actors:
     -   **Limit Input**: Restricts the number of extracted records.
 -   **SapTableLoad** - Loads data into an SAP table.
     -   **Operation Input**: Determines the operation to perform on the SAP system:
-        -   INSERT: Inserts records into the table. If a record with the same primary key already exists, it will be overwritten (equivalent to a delete followed by an insert).
-        -   UPSERT: Inserts a new record if it does not exist. If the record already exists, it will be updated.
+        -   INSERT: Inserts records into the table. If a record with the same primary key already exists, it will be overwritten (equivalent to a delete followed by an insert): columns that are not sent are emptied.
+        -   UPSERT: Inserts a new record if it does not exist. If the record already exists, only the columns sent are updated; the others keep their values. Use it when you load only some of the columns, e.g. for in-place masking.
     -   **Transaction mode:**
         -   SYNC: API calls are executed sequentially.
         -   ASYNC: API calls are executed asynchronously.
@@ -171,7 +171,7 @@ You may specify to which tables you want to provide access via the APIs; this ca
 
 -   **Extract Page Size**: Specifies the number of records to fetch in each Extract API call.
 -   **Load Batch Size**: Defines the number of records to upload in each Load API call.
--   **Max concurrent SAP calls (all flows, per node)**: Caps the SAP calls running at once from one Fabric node to this SAP system. Default 8 (since v3.4.0); empty or 0 = unlimited. See [Limiting the Load on SAP](#limiting-the-load-on-sap-max-concurrent-sap-calls).
+-   **Max concurrent SAP calls (all flows, per node)**: Caps the SAP calls running at once from one Fabric node to this SAP host. Default 8 (since v3.4.0); empty or 0 = unlimited. See [Limiting the Load on SAP](#limiting-the-load-on-sap-max-concurrent-sap-calls).
 
 ### Validate the Interface
 
@@ -251,7 +251,7 @@ These parameters have default values, but they can be adjusted. It is recommende
 
 Every SAP call made by the connector occupies one SAP **dialog work process**, the same pool that interactive SAP users rely on. A database interface is naturally capped by its JDBC connection pool; the SAP interface calls SAP over HTTP and has no such pool. Without a limit, the number of parallel calls grows with the number of workers and with each Load actor's threads.
 
-The interface parameter **Max concurrent SAP calls** (`maxConcurrentSapCalls`) caps the SAP calls running at once: reads, loads, deletes and counts of all flows together. Calls above the limit wait for a free slot; they do not fail. It defaults to **8** (since v3.4.0), also for interfaces saved before the setting existed, which show 8 in Studio; set it to empty or 0 for no limit.
+The interface parameter **Max concurrent SAP calls** (`maxConcurrentSapCalls`) caps the SAP calls running at once: reads, loads, deletes and counts of all flows together. Calls above the limit wait for a free slot; they do not fail. A call that SAP itself rejects under load is not retried. It defaults to **8** (since v3.4.0), also for interfaces saved before the setting existed, which show 8 in Studio; set it to empty or 0 for no limit.
 
 How it relates to other settings:
 
@@ -262,12 +262,12 @@ How it relates to other settings:
 Things to know:
 
 -   **The limit is per Fabric node.** With 3 Fabric nodes and a limit of 8, SAP can receive up to 24 calls at once. Divide the SAP budget by the number of nodes.
--   **Interfaces to the same SAP system share one limit.** Interfaces pointing at the same host and client share the limit, and when they set different values, the lowest one applies to all of them.
+-   **Interfaces to the same SAP host share one limit**, whatever their client (since v3.5.0; before, each client had its own). When they set different values, the lowest one applies to all of them. Use the same host value in all interfaces to one SAP system: each different host name or IP address gets its own limit.
 -   **Raising the limit takes effect after a Fabric restart.** Lowering it applies to the next flows that open the interface, without a restart.
 
 Recommendations:
 
-1.  Size **Max concurrent SAP calls** from the SAP system: at most about half of its dialog work processes (profile parameter `rdisp/wp_no_dia`, see SM50), divided by the number of Fabric nodes. SAP's own default ceiling for parallel RFC work by one application is 75% of them (`rdisp/rfc_max_own_used_wp`). The default of 8 suits a small system of about 16 dialog work processes; raise it for a larger one, after checking with the SAP Basis team.
+1.  Size **Max concurrent SAP calls** from the SAP system. Our rule of thumb is at most about half of the dialog work processes on the application servers that receive the calls (profile parameter `rdisp/wp_no_dia`, set per application server; see SM50), divided by the number of Fabric nodes. The default of 8 is a starting point: tune it with the SAP Basis team.
 2.  Use the workers as the main lever: they decide how many partitions progress in parallel. Keep them about equal to the limit, or a little above it, since a worker also spends time masking between SAP calls. More workers only wait for a slot, which shows as slower SAP actors rather than higher throughput.
 3.  Leave **SapTableLoad `maxConcurrentApiCalls`** empty. Set it only to keep one large load from taking all the slots.
 
@@ -299,10 +299,14 @@ The **SapTableLoad** actor includes performance-enhancing parameters:
 6.  **Transaction Mode**: Controls how API calls are made:
     1.  **SYNC**: API calls are executed sequentially.
     2.  **ASYNC**: API calls are executed asynchronously. During the commit process, the interface ensures that all API calls are successfully completed.
-7.  **INSERT Mode**:
-    1.  When using **SapTableLoad**, choose **INSERT Mode** whenever possible, for better performance.
 
 # Changelog
+
+### v3.5.0
+
+- **Changed: all interfaces to the same SAP host share one Max concurrent SAP calls limit**, whatever their client. Before, each client had its own limit, although they use the same SAP work processes. If you have interfaces to several clients on one host, they now share the limit (default 8, or the lowest value set), so parallel loads may be slower: raise the limit on all of them if the SAP system can take it.
+- Clearer help text for Max concurrent SAP calls: the default of 8 is a starting point to tune with the SAP Basis team, and calls that SAP itself rejects are not retried.
+- Documentation: INSERT empties the columns that are not sent, UPSERT keeps them. Removed the advice that INSERT is faster, which our benchmark did not confirm.
 
 ### v3.4.0
 
